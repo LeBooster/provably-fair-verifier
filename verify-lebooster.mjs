@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Independent verifier of LeBooster draws. Replays pf-v1 and pf-v2.
+ * Independent verifier of LeBooster draws. Replays the openings (pf-v1, pf-v2) and the Drop
+ * draw (drop-v1).
  *
  * One single file, no dependency: only `node:crypto`, which provides SHA-256 and
  * HMAC-SHA-256. It can be read in full before being run, that is the point. The
@@ -15,9 +16,10 @@
  * Exit code: 0 if the proof is valid, 1 otherwise.
  *
  * This file is the literal transcription of the production algorithm
- * (`packages/shared/src/provably-fair` in the LeBooster repository). A test of the
- * repository replays the `kat.json` vectors through THIS file and compares against
- * the production engine: the two cannot diverge without breaking CI.
+ * (`packages/shared/src/provably-fair` and `packages/shared/src/drops` in the LeBooster
+ * repository). A test of the repository replays the `kat.json` and `kat-drop.json` vectors
+ * through THIS file and compares against the production engine: the two cannot diverge
+ * without breaking CI.
  */
 
 import { createHash, createHmac } from 'node:crypto';
@@ -269,6 +271,109 @@ function explain(proof, snapshots, claimedCards) {
 }
 
 // ---------------------------------------------------------------------------
+// 4 bis. Le Drop (drop-v1, PF §13)
+// ---------------------------------------------------------------------------
+
+/** Versions du tirage du Drop que ce script sait rejouer. */
+const SUPPORTED_DROP_ALGO_VERSIONS = ['drop-v1'];
+
+/** The published list in canonical order: empty lines dropped, sorted by participant. */
+const canonicalDropEntries = (entries) =>
+  entries
+    .filter((entry) => entry.tickets > 0)
+    .map((entry) => ({ participant: entry.participant, tickets: entry.tickets }))
+    .sort((a, b) => (a.participant < b.participant ? -1 : a.participant > b.participant ? 1 : 0));
+
+/** entries_digest = hex(SHA-256(one "participant:tickets" line per entry, "\n"-separated)). */
+const dropEntriesDigest = (list) =>
+  createHash('sha256')
+    .update(list.map((entry) => `${entry.participant}:${entry.tickets}`).join('\n'), 'utf8')
+    .digest('hex');
+
+/**
+ * Replays the pick sequence. Pick `i` draws HMAC-SHA-256(server_seed, "entries_digest:i"), turns
+ * it into a ticket in [0, total) by rejection sampling on the sub-stream "drop:0", where `total`
+ * only counts the participants not picked yet, then walks the canonical list to the ticket.
+ */
+function explainDrop(proof) {
+  const steps = { commit: null, entries: null, picks: [], picksOk: null };
+
+  const computedCommit = computeCommit(proof.serverSeed);
+  steps.commit = {
+    formula: 'empreinte = hex(SHA-256(graine))',
+    computed: computedCommit,
+    expected: proof.serverSeedHash,
+    ok: computedCommit === String(proof.serverSeedHash).toLowerCase(),
+  };
+
+  const list = canonicalDropEntries(proof.entries);
+  const digest = dropEntriesDigest(list);
+  steps.entries = {
+    formula: 'entries_digest = hex(SHA-256(lignes "participant:entrées" triées, séparées par \\n))',
+    participants: list.length,
+    totalTickets: list.reduce((sum, entry) => sum + entry.tickets, 0),
+    computed: digest,
+    expected: proof.entriesDigest,
+    ok: digest === String(proof.entriesDigest).toLowerCase(),
+  };
+
+  const claimed = [...proof.picks].sort((a, b) => a.pickIndex - b.pickIndex);
+  const picked = new Set();
+  let picksOk = true;
+
+  claimed.forEach((claim, i) => {
+    const remaining = list.filter((entry) => !picked.has(entry.participant));
+    const total = remaining.reduce((sum, entry) => sum + entry.tickets, 0);
+    const step = {
+      pickIndex: i,
+      slot: claim.slot ?? null,
+      replaced: claim.replaced === true,
+      message: `${digest}:${i}`,
+      total,
+      drawHex: null,
+      attempts: [],
+      ticket: null,
+      participant: null,
+      claimedParticipant: claim.participant,
+      ok: false,
+    };
+
+    if (total > 0) {
+      const drawBytes = computeDraw(proof.serverSeed, digest, i);
+      step.drawHex = bytesToHex(drawBytes);
+      const rejectionLimit = Math.floor(MAX_U32 / total) * total;
+      step.rejectionLimit = rejectionLimit;
+      for (let attempt = 0; ; attempt++) {
+        const v = u32BE(streamBytes(drawBytes, 'drop:0', attempt), 0);
+        const accepted = v < rejectionLimit;
+        step.attempts.push({ i: attempt, u32: v, accepted });
+        if (accepted) {
+          step.ticket = v % total;
+          break;
+        }
+      }
+      let cumulative = 0;
+      for (const entry of remaining) {
+        cumulative += entry.tickets;
+        if (step.ticket < cumulative) {
+          step.participant = entry.participant;
+          picked.add(entry.participant);
+          break;
+        }
+      }
+    }
+
+    step.ok = claim.pickIndex === i && step.participant === claim.participant;
+    if (!step.ok) picksOk = false;
+    steps.picks.push(step);
+  });
+
+  steps.picksOk = picksOk;
+  steps.allOk = steps.commit.ok && steps.entries.ok && steps.picksOk;
+  return steps;
+}
+
+// ---------------------------------------------------------------------------
 // 5. Affichage
 // ---------------------------------------------------------------------------
 
@@ -388,6 +493,76 @@ function render(steps, proof) {
   return out.join('\n');
 }
 
+function renderDrop(steps, payload) {
+  const out = [];
+  const p = (s = '') => out.push(s);
+  const { proof } = payload;
+
+  p('══════════════════════════════════════════════════════════════════');
+  p(`  VÉRIFICATION D'UN TIRAGE DU DROP — algo ${payload.algoVersion}`);
+  if (payload.drop?.name)
+    p(`  ${payload.drop.name}${payload.drop.slug ? ` (${payload.drop.slug})` : ''}`);
+  p('══════════════════════════════════════════════════════════════════');
+  p();
+  p("ÉTAPE 1 — L'engagement publié avant le Drop");
+  p(`  ${steps.commit.formula}`);
+  p(`  graine révélée : ${proof.serverSeed}`);
+  p(`  recalculé      : ${steps.commit.computed}`);
+  p(`  publié         : ${steps.commit.expected}`);
+  p(
+    `  ${mark(steps.commit.ok)} ${steps.commit.ok ? "identiques : la graine n'a pas été changée après coup." : "DIFFÉRENTS : la graine révélée n'est pas celle engagée."}`
+  );
+  p();
+  p('ÉTAPE 2 — La liste des entrées figée au tirage');
+  p(`  ${steps.entries.formula}`);
+  const { participants, totalTickets } = steps.entries;
+  p(
+    `  ${participants} participant${participants > 1 ? 's' : ''}, ${totalTickets} entrée${totalTickets > 1 ? 's' : ''}`
+  );
+  p(`  recalculé : ${steps.entries.computed}`);
+  p(`  publié    : ${steps.entries.expected}`);
+  p(
+    `  ${mark(steps.entries.ok)} ${steps.entries.ok ? 'la liste fournie est bien celle du tirage.' : "la liste ne correspond pas à l'empreinte publiée."}`
+  );
+  p();
+  p('ÉTAPE 3 — La séquence des tirages, retirages compris');
+  p('  (chaque compte tiré sort du total pour les tirages suivants)');
+
+  for (const s of steps.picks) {
+    p();
+    p(
+      `  ┌─ tirage ${s.pickIndex}${s.slot !== null ? `, exemplaire ${s.slot}` : ''}${s.replaced ? ' (remplacé ensuite)' : ''}`
+    );
+    p(`  │ HMAC-SHA-256(graine, "${s.message}")`);
+    if (s.drawHex) {
+      p(`  │    ${s.drawHex}`);
+      p(`  │ entrées restantes : ${s.total}, borne anti-biais = ${s.rejectionLimit}`);
+      for (const a of s.attempts) {
+        p(
+          `  │    essai ${a.i} : HMAC(tirage, "drop:0:${a.i}") → u32 = ${String(a.u32).padStart(10)} ${a.accepted ? '< borne → accepté' : '≥ borne → rejeté, on rejoue'}`
+        );
+      }
+      p(`  │ entrée n° ${s.ticket} sur ${s.total} → ${s.participant}`);
+    } else {
+      p('  │ plus aucun participant à tirer');
+    }
+    p(`  │ ${mark(s.ok)} publié par LeBooster : ${s.claimedParticipant}`);
+    p(`  └${'─'.repeat(58)}`);
+  }
+
+  p();
+  p('══════════════════════════════════════════════════════════════════');
+  p(`  ${mark(steps.commit.ok)} engagement    ${steps.commit.ok ? 'conforme' : 'NON CONFORME'}`);
+  p(`  ${mark(steps.entries.ok)} liste         ${steps.entries.ok ? 'conforme' : 'NON CONFORME'}`);
+  p(
+    `  ${mark(steps.picksOk)} tirages       ${steps.picksOk ? 'identiques à ceux publiés' : 'DIFFÉRENTS de ceux publiés'}`
+  );
+  p();
+  p(`  ${steps.allOk ? '✓ TIRAGE VÉRIFIÉ' : '✗ VÉRIFICATION EN ÉCHEC'}`);
+  p('══════════════════════════════════════════════════════════════════');
+  return out.join('\n');
+}
+
 // ---------------------------------------------------------------------------
 // 6. Self-test on the reference vectors
 // ---------------------------------------------------------------------------
@@ -419,9 +594,34 @@ function selfTest() {
     console.log(`  ${mark(ok)} ${v.name.padEnd(22)} ${detail}`);
   }
 
+  const dropVectors = JSON.parse(readFileSync(join(here, 'kat-drop.json'), 'utf8'));
+  for (const v of dropVectors) {
+    let ok = false;
+    let detail = '';
+    try {
+      const steps = explainDrop({
+        serverSeed: v.input.serverSeedHex,
+        serverSeedHash: v.expected.commit,
+        entriesDigest: v.expected.entriesDigest,
+        entries: v.input.entries,
+        picks: v.expected.picks.map((participant, pickIndex) => ({ pickIndex, participant })),
+      });
+      // A vector asking for more picks than there are participants stops early, like production.
+      const drawn = steps.picks.filter((s) => s.participant !== null).length;
+      ok = steps.allOk && drawn === Math.min(v.input.pickCount, steps.entries.participants);
+      if (!ok)
+        detail = `engagement=${steps.commit.ok} liste=${steps.entries.ok} tirages=${steps.picksOk}`;
+    } catch (e) {
+      detail = e.message;
+    }
+    if (!ok) failures++;
+    console.log(`  ${mark(ok)} ${v.name.padEnd(22)} ${detail}`);
+  }
+
+  const total = vectors.length + dropVectors.length;
   console.log();
   if (failures === 0) {
-    console.log(`✓ ${vectors.length} vecteurs de référence reproduits à l'identique.`);
+    console.log(`✓ ${total} vecteurs de référence reproduits à l'identique.`);
     return 0;
   }
   console.log(`✗ ${failures} vecteur(s) en échec.`);
@@ -432,14 +632,44 @@ function selfTest() {
 // 7. Entry point
 // ---------------------------------------------------------------------------
 
-const USAGE = `Vérificateur de tirage LeBooster (pf-v1, pf-v2)
+const USAGE = `Vérificateur de tirage LeBooster (pf-v1, pf-v2, drop-v1)
 
   node verify-lebooster.mjs <preuve.json>     vérifie une preuve, détail complet
   node verify-lebooster.mjs <preuve.json> --json   même chose, en JSON
   node verify-lebooster.mjs --self-test       rejoue les vecteurs de référence
 
-La preuve se télécharge depuis le détail de ton ouverture, sur lebooster.fr.
+La preuve se télécharge depuis le détail de ton ouverture, ou depuis la page
+d'un Drop tiré, sur lebooster.fr.
 Aucune connexion réseau n'est faite : tout le calcul tourne sur ta machine.`;
+
+function verifyDropFile(payload, args) {
+  const { proof } = payload;
+  if (
+    !proof?.serverSeed ||
+    !proof.serverSeedHash ||
+    !proof.entriesDigest ||
+    !Array.isArray(proof.entries) ||
+    !Array.isArray(proof.picks)
+  ) {
+    console.error(
+      'Fichier incomplet : il faut { proof: { serverSeed, serverSeedHash, entriesDigest, entries, picks } }.'
+    );
+    return 1;
+  }
+
+  let steps;
+  try {
+    steps = explainDrop(proof);
+  } catch (e) {
+    console.error(`Rejeu impossible : ${e.message}`);
+    return 1;
+  }
+
+  console.log(
+    args.includes('--json') ? JSON.stringify(steps, null, 2) : renderDrop(steps, payload)
+  );
+  return steps.allOk ? 0 : 1;
+}
 
 function main(argv) {
   const args = argv.slice(2);
@@ -463,6 +693,9 @@ function main(argv) {
     console.error(`Impossible de lire « ${path} » : ${e.message}`);
     return 1;
   }
+
+  if (SUPPORTED_DROP_ALGO_VERSIONS.includes(payload.algoVersion))
+    return verifyDropFile(payload, args);
 
   const { proof, snapshots, cards } = payload;
   if (!proof || !snapshots?.packRules || !snapshots?.pity) {

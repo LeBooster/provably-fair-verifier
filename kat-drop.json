@@ -1,0 +1,130 @@
+[
+  {
+    "name": "drop-single",
+    "description": "One copy, three participants: the baseline.",
+    "algoVersion": "drop-v1",
+    "input": {
+      "serverSeedHex": "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+      "entries": [
+        {
+          "participant": "7e095c2beec280c4",
+          "tickets": 3
+        },
+        {
+          "participant": "853e01b65be8b3f4",
+          "tickets": 6
+        },
+        {
+          "participant": "e17a5c6ba880f16d",
+          "tickets": 1
+        }
+      ],
+      "pickCount": 1
+    },
+    "expected": {
+      "commit": "bd706ed14485e080f660ca1bc9865cfb7abcc56b9d16e961a526083d942d6a14",
+      "entriesDigest": "a7889ea0a4fd2a565963e7c78556b4cc58bf821b35beb5cb40c37b608d5465bd",
+      "picks": ["853e01b65be8b3f4"]
+    }
+  },
+  {
+    "name": "drop-weighted",
+    "description": "Three copies among five uneven participants: each pick leaves the accounts already drawn out of the total.",
+    "algoVersion": "drop-v1",
+    "input": {
+      "serverSeedHex": "a5c3e1f7092b4d6f8a1c3e5079b2d4f67f3c1a9e5b2d4f6081a3c5e7092b4d6f",
+      "entries": [
+        {
+          "participant": "7a519c8955e8e528",
+          "tickets": 15
+        },
+        {
+          "participant": "7e095c2beec280c4",
+          "tickets": 1
+        },
+        {
+          "participant": "853e01b65be8b3f4",
+          "tickets": 7
+        },
+        {
+          "participant": "cecab02f9bf80d28",
+          "tickets": 2
+        },
+        {
+          "participant": "e17a5c6ba880f16d",
+          "tickets": 40
+        }
+      ],
+      "pickCount": 3
+    },
+    "expected": {
+      "commit": "36e3e422f51bf713b26ef9aad897dd0473530711a271b29431105d8fcd9753e2",
+      "entriesDigest": "9ebae6177c9084e0063275a7ac88940d3fbb767a671478d0b3b69574b729755c",
+      "picks": ["e17a5c6ba880f16d", "7a519c8955e8e528", "853e01b65be8b3f4"]
+    }
+  },
+  {
+    "name": "drop-redraw",
+    "description": "Two copies, then one redraw: the third pick is the next one of the same sequence, never a new roll.",
+    "algoVersion": "drop-v1",
+    "input": {
+      "serverSeedHex": "7f3c1a9e5b2d4f6081a3c5e7092b4d6f8a1c3e5079b2d4f6a8c0e2f4a6b8d0e2",
+      "entries": [
+        {
+          "participant": "7a519c8955e8e528",
+          "tickets": 3
+        },
+        {
+          "participant": "7e095c2beec280c4",
+          "tickets": 12
+        },
+        {
+          "participant": "853e01b65be8b3f4",
+          "tickets": 1
+        },
+        {
+          "participant": "b479459336cf07e5",
+          "tickets": 1
+        },
+        {
+          "participant": "cecab02f9bf80d28",
+          "tickets": 9
+        },
+        {
+          "participant": "e17a5c6ba880f16d",
+          "tickets": 5
+        }
+      ],
+      "pickCount": 3
+    },
+    "expected": {
+      "commit": "5ebab15c7fed8121d9c07f7b3c42d150a9c797fcc060c28fceaf004b3d599284",
+      "entriesDigest": "36aa1413c15439ad27a737376e14a31331a1c8c227f438a6f026a9c674e77aed",
+      "picks": ["853e01b65be8b3f4", "7e095c2beec280c4", "e17a5c6ba880f16d"]
+    }
+  },
+  {
+    "name": "drop-short",
+    "description": "Five picks asked for, two participants: the sequence stops at two.",
+    "algoVersion": "drop-v1",
+    "input": {
+      "serverSeedHex": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+      "entries": [
+        {
+          "participant": "7e095c2beec280c4",
+          "tickets": 2
+        },
+        {
+          "participant": "e17a5c6ba880f16d",
+          "tickets": 1
+        }
+      ],
+      "pickCount": 5
+    },
+    "expected": {
+      "commit": "308c1cf897a05c3584d7186e30bb80ba686ce171f54cb380b20fab93799f7341",
+      "entriesDigest": "2369b52dc2ff9f9633609f816a03b817ea4d4327cb2b0b6931cf5633376187a8",
+      "picks": ["7e095c2beec280c4", "e17a5c6ba880f16d"]
+    }
+  }
+]

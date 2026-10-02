@@ -130,15 +130,64 @@ correspond à aucun alias du barème vaut le rang 0.
 Seul `cards` est facultatif : sans lui, le programme recalcule le tirage et les cartes sans les
 comparer à rien.
 
+## Vérifier le tirage d'un Drop (`drop-v1`)
+
+« Le Drop » tire au sort un lot parmi les joueurs qui ont ouvert les packs éligibles pendant une
+période. Une fois le Drop tiré, sa page sur lebooster.fr propose « Télécharger la preuve ». Le même
+programme la vérifie, il reconnaît le format à son `algoVersion` :
+
+```bash
+node verify-lebooster.mjs preuve-drop.json
+node verify-lebooster.mjs example-drop-proof.json   # l'exemple fourni, avec un retirage
+```
+
+Il refait trois contrôles :
+
+1. **L'engagement.** `SHA-256(graine)` doit être l'empreinte publiée sur la page du Drop avant
+   son début.
+2. **La liste.** Chaque compte y figure sous un identifiant pseudonyme de 16 caractères, jamais
+   sous son nom, avec son nombre d'entrées. La liste est triée par identifiant, une ligne
+   `identifiant:entrées` par compte, séparées par `\n`. Son `SHA-256` doit être l'empreinte
+   publiée.
+3. **La séquence des tirages.** Le tirage `i` (0, 1, 2…) vaut
+   `HMAC-SHA-256(clé = graine, message = "<empreinte de la liste>:<i>")`. On en tire, sans biais
+   de modulo (sous-flux `drop:0`, même borne de rejet que pour les cartes), une entrée parmi celles
+   des comptes **pas encore tirés**. Le compte qui la détient est tiré. Un compte ne gagne donc
+   qu'une fois, et ses chances sont proportionnelles à son nombre d'entrées.
+
+Les premiers tirages sont les gagnants, un par exemplaire du lot. Un **retirage** (gagnant
+injoignable, compte fermé) ne relance rien : il prend le tirage suivant de la même séquence. Le
+fichier liste donc tous les tirages dans l'ordre, retirages compris, et le programme vérifie que
+chacun désigne bien l'identifiant publié.
+
+```jsonc
+{
+  "algoVersion": "drop-v1",
+  "drop": { "slug": "…", "name": "…", "drawnAt": "…" },
+  "proof": {
+    "serverSeed": "…", // la graine, révélée au tirage
+    "serverSeedHash": "…", // l'empreinte publiée avant le Drop
+    "entriesDigest": "…",
+    "entries": [{ "participant": "7e095c2beec280c4", "tickets": 12 }],
+    "picks": [{ "pickIndex": 0, "slot": 1, "participant": "7e095c2beec280c4", "replaced": false }],
+  },
+}
+```
+
+Pour savoir si tu es dans la liste, ton identifiant de participation s'affiche sur la page du Drop
+quand tu es connecté.
+
 ## Vérifier le vérificateur
 
 ```bash
 node verify-lebooster.mjs --self-test
 ```
 
-Rejoue cinq vecteurs de référence figés (`kat.json`) qui couvrent le cas nominal, une collision de
-raretés, un déclenchement d'anti-malchance, un rejet d'échantillonnage et un ordre d'affichage
-différent de l'ordre d'évaluation. Ces vecteurs sont les mêmes que ceux du moteur de production.
+Rejoue les vecteurs de référence figés des ouvertures (`kat.json`), qui couvrent le cas nominal,
+une collision de raretés, un déclenchement d'anti-malchance, un rejet d'échantillonnage et un ordre
+d'affichage différent de l'ordre d'évaluation, puis ceux du Drop (`kat-drop.json`) : un tirage
+simple, une pondération, un retirage, et moins de participants que d'exemplaires. Ces vecteurs sont
+les mêmes que ceux du moteur de production.
 
 Ils servent aussi de garde-fou de notre côté : un test du dépôt LeBooster exécute **ce fichier même**
 sur ces vecteurs et compare chaque valeur intermédiaire à celles du moteur qui tire réellement les
