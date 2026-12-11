@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Independent verifier of LeBooster draws. Replays the openings (pf-v1, pf-v2) and the Drop
- * draw (drop-v1).
+ * draw (drop-v1, drop-v2).
  *
  * One single file, no dependency: only `node:crypto`, which provides SHA-256 and
  * HMAC-SHA-256. It can be read in full before being run, that is the point. The
@@ -275,7 +275,22 @@ function explain(proof, snapshots, claimedCards) {
 // ---------------------------------------------------------------------------
 
 /** Versions du tirage du Drop que ce script sait rejouer. */
-const SUPPORTED_DROP_ALGO_VERSIONS = ['drop-v1'];
+const SUPPORTED_DROP_ALGO_VERSIONS = ['drop-v1', 'drop-v2'];
+
+/**
+ * drop-v2: the prize a copy belongs to. The copies are numbered across the prizes in their order
+ * (prize 1 holds copies 1..q1, prize 2 the next q2, and so on), so the first accounts drawn get
+ * prize 1. Returns null for a copy number the Drop does not have.
+ */
+function dropPrizeOfSlot(prizes, slot) {
+  if (!Number.isInteger(slot) || slot < 1) return null;
+  let first = 1;
+  for (const prize of [...prizes].sort((a, b) => a.position - b.position)) {
+    if (slot < first + prize.quantity) return { prize, copy: slot - first + 1 };
+    first += prize.quantity;
+  }
+  return null;
+}
 
 /** The published list in canonical order: empty lines dropped, sorted by participant. */
 const canonicalDropEntries = (entries) =>
@@ -295,8 +310,12 @@ const dropEntriesDigest = (list) =>
  * it into a ticket in [0, total) by rejection sampling on the sub-stream "drop:0", where `total`
  * only counts the participants not picked yet, then walks the canonical list to the ticket.
  */
-function explainDrop(proof) {
+function explainDrop(proof, algoVersion = 'drop-v1') {
   const steps = { commit: null, entries: null, picks: [], picksOk: null };
+  // drop-v2 hands several prizes out: each pick must also carry the prize its copy belongs to.
+  const prizes = algoVersion === 'drop-v2' ? proof.prizes : null;
+  const copies = prizes ? prizes.reduce((sum, prize) => sum + prize.quantity, 0) : null;
+  const live = new Map();
 
   const computedCommit = computeCommit(proof.serverSeed);
   steps.commit = {
@@ -364,12 +383,26 @@ function explainDrop(proof) {
     }
 
     step.ok = claim.pickIndex === i && step.participant === claim.participant;
+    if (prizes) {
+      const won = dropPrizeOfSlot(prizes, claim.slot);
+      step.prize = won
+        ? { position: won.prize.position, name: won.prize.name, copy: won.copy }
+        : null;
+      // The initial picks take the copies in order; a redraw takes the copy of the pick it replaces.
+      const slotOk = i < copies ? claim.slot === i + 1 : live.get(claim.slot)?.replaced === true;
+      step.prizeOk =
+        won !== null && slotOk && claim.prize === won.prize.position && claim.copy === won.copy;
+      live.set(claim.slot, claim);
+      if (!step.prizeOk) steps.prizesOk = false;
+    }
     if (!step.ok) picksOk = false;
     steps.picks.push(step);
   });
 
   steps.picksOk = picksOk;
-  steps.allOk = steps.commit.ok && steps.entries.ok && steps.picksOk;
+  if (prizes) steps.prizesOk = steps.prizesOk !== false;
+  steps.allOk =
+    steps.commit.ok && steps.entries.ok && steps.picksOk && (prizes ? steps.prizesOk : true);
   return steps;
 }
 
@@ -547,6 +580,13 @@ function renderDrop(steps, payload) {
       p('  │ plus aucun participant à tirer');
     }
     p(`  │ ${mark(s.ok)} publié par LeBooster : ${s.claimedParticipant}`);
+    if (s.prize !== undefined) {
+      p(
+        s.prize
+          ? `  │ ${mark(s.prizeOk)} lot ${s.prize.position} (${s.prize.name}), exemplaire ${s.prize.copy} de ce lot`
+          : `  │ ${mark(false)} aucun lot ne porte l'exemplaire ${s.slot}`
+      );
+    }
     p(`  └${'─'.repeat(58)}`);
   }
 
@@ -557,6 +597,12 @@ function renderDrop(steps, payload) {
   p(
     `  ${mark(steps.picksOk)} tirages       ${steps.picksOk ? 'identiques à ceux publiés' : 'DIFFÉRENTS de ceux publiés'}`
   );
+  if (steps.prizesOk !== undefined) {
+    p(
+      `  ${mark(steps.prizesOk)} lots          ${steps.prizesOk ? 'conformes à la liste de ce fichier' : 'NON CONFORMES à la liste de ce fichier'}`
+    );
+    p('    (compare cette liste avec le règlement du Drop : rien ici ne la certifie)');
+  }
   p();
   p(`  ${steps.allOk ? '✓ TIRAGE VÉRIFIÉ' : '✗ VÉRIFICATION EN ÉCHEC'}`);
   p('══════════════════════════════════════════════════════════════════');
@@ -632,7 +678,7 @@ function selfTest() {
 // 7. Entry point
 // ---------------------------------------------------------------------------
 
-const USAGE = `Vérificateur de tirage LeBooster (pf-v1, pf-v2, drop-v1)
+const USAGE = `Vérificateur de tirage LeBooster (pf-v1, pf-v2, drop-v1, drop-v2)
 
   node verify-lebooster.mjs <preuve.json>     vérifie une preuve, détail complet
   node verify-lebooster.mjs <preuve.json> --json   même chose, en JSON
@@ -657,9 +703,21 @@ function verifyDropFile(payload, args) {
     return 1;
   }
 
+  if (
+    payload.algoVersion === 'drop-v2' &&
+    !(
+      Array.isArray(proof.prizes) &&
+      proof.prizes.length > 0 &&
+      proof.prizes.every((prize) => Number.isInteger(prize.quantity) && prize.quantity > 0)
+    )
+  ) {
+    console.error('Fichier incomplet : une preuve drop-v2 porte la liste des lots (proof.prizes).');
+    return 1;
+  }
+
   let steps;
   try {
-    steps = explainDrop(proof);
+    steps = explainDrop(proof, payload.algoVersion);
   } catch (e) {
     console.error(`Rejeu impossible : ${e.message}`);
     return 1;

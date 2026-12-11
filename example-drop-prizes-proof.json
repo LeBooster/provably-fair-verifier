@@ -1,0 +1,77 @@
+{
+  "algoVersion": "drop-v2",
+  "drop": {
+    "slug": "drop-exemple-lots",
+    "name": "Drop d’exemple à deux lots",
+    "drawnAt": "2026-10-01T12:00:00.000Z"
+  },
+  "proof": {
+    "serverSeed": "7f3c1a9e5b2d4f6081a3c5e7092b4d6f8a1c3e5079b2d4f6a8c0e2f4a6b8d0e2",
+    "serverSeedHash": "5ebab15c7fed8121d9c07f7b3c42d150a9c797fcc060c28fceaf004b3d599284",
+    "entriesDigest": "36aa1413c15439ad27a737376e14a31331a1c8c227f438a6f026a9c674e77aed",
+    "entries": [
+      {
+        "participant": "7a519c8955e8e528",
+        "tickets": 3
+      },
+      {
+        "participant": "7e095c2beec280c4",
+        "tickets": 12
+      },
+      {
+        "participant": "853e01b65be8b3f4",
+        "tickets": 1
+      },
+      {
+        "participant": "b479459336cf07e5",
+        "tickets": 1
+      },
+      {
+        "participant": "cecab02f9bf80d28",
+        "tickets": 9
+      },
+      {
+        "participant": "e17a5c6ba880f16d",
+        "tickets": 5
+      }
+    ],
+    "prizes": [
+      {
+        "position": 1,
+        "name": "Coffret",
+        "quantity": 1
+      },
+      {
+        "position": 2,
+        "name": "Posters",
+        "quantity": 1
+      }
+    ],
+    "picks": [
+      {
+        "pickIndex": 0,
+        "slot": 1,
+        "participant": "853e01b65be8b3f4",
+        "replaced": true,
+        "prize": 1,
+        "copy": 1
+      },
+      {
+        "pickIndex": 1,
+        "slot": 2,
+        "participant": "7e095c2beec280c4",
+        "replaced": false,
+        "prize": 2,
+        "copy": 1
+      },
+      {
+        "pickIndex": 2,
+        "slot": 1,
+        "participant": "e17a5c6ba880f16d",
+        "replaced": false,
+        "prize": 1,
+        "copy": 1
+      }
+    ]
+  }
+}

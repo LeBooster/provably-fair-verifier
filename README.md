@@ -130,7 +130,7 @@ correspond à aucun alias du barème vaut le rang 0.
 Seul `cards` est facultatif : sans lui, le programme recalcule le tirage et les cartes sans les
 comparer à rien.
 
-## Vérifier le tirage d'un Drop (`drop-v1`)
+## Vérifier le tirage d'un Drop (`drop-v1`, `drop-v2`)
 
 « Le Drop » tire au sort un lot parmi les joueurs qui ont ouvert les packs éligibles pendant une
 période. Une fois le Drop tiré, sa page sur lebooster.fr propose « Télécharger la preuve ». Le même
@@ -139,6 +139,7 @@ programme la vérifie, il reconnaît le format à son `algoVersion` :
 ```bash
 node verify-lebooster.mjs preuve-drop.json
 node verify-lebooster.mjs example-drop-proof.json   # l'exemple fourni, avec un retirage
+node verify-lebooster.mjs example-drop-prizes-proof.json   # un Drop à plusieurs lots
 ```
 
 Il refait trois contrôles :
@@ -173,6 +174,44 @@ chacun désigne bien l'identifiant publié.
   },
 }
 ```
+
+### Un Drop à plusieurs lots (`drop-v2`)
+
+Un Drop peut mettre en jeu plusieurs lots différents. La séquence des tirages est la même que
+celle de `drop-v1`, au bit près : ce que `drop-v2` ajoute, c'est la règle qui distribue les
+exemplaires. Ils sont numérotés à la suite, lot après lot dans l'ordre annoncé : le lot 1 porte
+les exemplaires 1 à q1, le lot 2 les q2 suivants, et ainsi de suite. Les premiers comptes tirés
+gagnent donc le lot 1. Comme un compte tiré sort de la séquence, personne ne gagne deux lots, et
+un retirage désigne toujours un compte qui n'en a aucun.
+
+Le fichier porte alors la liste des lots, et chaque tirage annonce son lot :
+
+```jsonc
+{
+  "algoVersion": "drop-v2",
+  "proof": {
+    // … les mêmes champs que drop-v1, plus :
+    "prizes": [
+      { "position": 1, "name": "Coffret", "quantity": 1 },
+      { "position": 2, "name": "Posters", "quantity": 3 },
+    ],
+    "picks": [
+      { "pickIndex": 0, "slot": 1, "participant": "…", "replaced": false, "prize": 1, "copy": 1 },
+      { "pickIndex": 1, "slot": 2, "participant": "…", "replaced": false, "prize": 2, "copy": 1 },
+    ],
+  },
+}
+```
+
+En plus des trois contrôles, le programme vérifie que chaque tirage initial prend les exemplaires
+dans l'ordre (le tirage `i` pour l'exemplaire `i + 1`), qu'un retirage reprend l'exemplaire d'un
+tirage remplacé, et que le lot annoncé est bien celui qui porte cet exemplaire. Un Drop à un seul
+lot continue de publier un fichier `drop-v1`, inchangé.
+
+Ce contrôle confronte le fichier à sa propre liste de lots. L'engagement publié avant le Drop
+couvre la graine, l'empreinte couvre la liste des participants : aucun des deux ne fige les lots.
+La référence, c'est le règlement du Drop, qui ne change plus une fois le Drop commencé : compare
+la liste `prizes` du fichier (noms, ordre, quantités) avec son article 5.
 
 Pour savoir si tu es dans la liste, ton identifiant de participation s'affiche sur la page du Drop
 quand tu es connecté.
